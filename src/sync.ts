@@ -7,6 +7,7 @@ import {
 	filterDuplicateHighlights,
 	removeDuplicateHighlightBlocks,
 } from "./note-generator";
+import { matchFolderPathIgnoreCase, normalizeFolderPath } from "./paths";
 import {
 	ApiHighlight,
 	ArticleGroup,
@@ -84,8 +85,10 @@ export class SyncService {
 			// Group highlights by article
 			const articleMap = this.groupHighlightsByArticle(newHighlights);
 
-			// Ensure folder exists
-			await this.ensureFolder(this.settings.highlightsFolder);
+			// Ensure folder exists, and use whatever casing the vault has
+			const folderPath = await this.ensureFolder(
+				this.settings.highlightsFolder
+			);
 
 			// Process each article
 			let syncedCount = 0;
@@ -93,7 +96,7 @@ export class SyncService {
 
 			for (const articleGroup of articleMap.values()) {
 				try {
-					await this.processArticle(articleGroup);
+					await this.processArticle(articleGroup, folderPath);
 					// Mark highlights as synced
 					for (const h of articleGroup.highlights) {
 						this.pluginData.syncedHighlightIds.push(h.id);
@@ -170,9 +173,12 @@ export class SyncService {
 		notesChanged: number;
 		duplicatesRemoved: number;
 	}> {
-		const folder = this.app.vault.getAbstractFileByPath(
+		const folderPath = this.resolveExistingFolder(
 			this.settings.highlightsFolder
 		);
+		const folder = folderPath
+			? this.app.vault.getAbstractFileByPath(folderPath)
+			: null;
 		if (!(folder instanceof TFolder)) {
 			new Notice(
 				`Highlights folder "${this.settings.highlightsFolder}" not found`
@@ -199,18 +205,60 @@ export class SyncService {
 		return { notesChanged, duplicatesRemoved };
 	}
 
-	private async ensureFolder(folderPath: string): Promise<void> {
-		const folder = this.app.vault.getAbstractFileByPath(folderPath);
-		if (!folder) {
-			await this.app.vault.createFolder(folderPath);
-		} else if (!(folder instanceof TFolder)) {
-			throw new Error(`${folderPath} exists but is not a folder`);
-		}
+	/**
+	 * Find the folder the settings point at, ignoring case so a configured
+	 * "quick reads" resolves to an existing "Quick Reads". Returns the path
+	 * with the casing the vault actually uses, or null if there is no match.
+	 */
+	private resolveExistingFolder(folderPath: string): string | null {
+		const existingPaths = this.app.vault
+			.getAllFolders()
+			.map((folder) => folder.path);
+		return matchFolderPathIgnoreCase(existingPaths, folderPath);
 	}
 
-	private async processArticle(articleGroup: ArticleGroup): Promise<void> {
+	/**
+	 * Make sure the highlights folder exists and return the path to write to,
+	 * using the vault's real casing for it.
+	 */
+	private async ensureFolder(folderPath: string): Promise<string> {
+		const normalized = normalizeFolderPath(folderPath);
+		if (!normalized) {
+			throw new Error("No highlights folder is configured");
+		}
+
+		const existingPath = this.resolveExistingFolder(normalized);
+		if (existingPath) {
+			return existingPath;
+		}
+
+		const conflicting = this.app.vault.getAbstractFileByPath(normalized);
+		if (conflicting && !(conflicting instanceof TFolder)) {
+			throw new Error(`${normalized} exists but is not a folder`);
+		}
+
+		try {
+			await this.app.vault.createFolder(normalized);
+		} catch (error) {
+			// Another sync (or the filesystem, on a case-insensitive volume)
+			// may have created it in the meantime. Only rethrow if it really
+			// isn't there.
+			const nowExists = this.resolveExistingFolder(normalized);
+			if (!nowExists) {
+				throw error;
+			}
+			return nowExists;
+		}
+
+		return this.resolveExistingFolder(normalized) ?? normalized;
+	}
+
+	private async processArticle(
+		articleGroup: ArticleGroup,
+		folderPath: string
+	): Promise<void> {
 		const filename = generateFilename(articleGroup);
-		const filePath = `${this.settings.highlightsFolder}/${filename}.md`;
+		const filePath = `${folderPath}/${filename}.md`;
 
 		const existingFile = this.app.vault.getAbstractFileByPath(filePath);
 
