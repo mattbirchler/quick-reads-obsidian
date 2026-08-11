@@ -4,10 +4,24 @@ import {
 	PluginSettingTab,
 	Setting,
 	TFolder,
+	debounce,
 } from "obsidian";
 import QuickReadsPlugin from "./main";
+import { normalizeFolderPath } from "./paths";
+import { DEFAULT_SETTINGS } from "./types";
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
+	private onChoose: (path: string) => void;
+
+	constructor(
+		app: App,
+		inputEl: HTMLInputElement,
+		onChoose: (path: string) => void
+	) {
+		super(app, inputEl);
+		this.onChoose = onChoose;
+	}
+
 	getSuggestions(query: string): TFolder[] {
 		const folders = this.app.vault.getAllFolders();
 		const lower = query.toLowerCase();
@@ -20,8 +34,11 @@ class FolderSuggest extends AbstractInputSuggest<TFolder> {
 		el.setText(folder.path || "/");
 	}
 
+	// Overriding this skips the base class's own selection handling, so the
+	// save has to happen here rather than through onSelect().
 	selectSuggestion(folder: TFolder): void {
 		this.setValue(folder.path);
+		this.onChoose(folder.path);
 		this.close();
 	}
 }
@@ -59,17 +76,29 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 			.setName("Highlights folder")
 			.setDesc("Folder where highlight notes will be created")
 			.addSearch((search) => {
-				new FolderSuggest(this.app, search.inputEl).onSelect(
-					async () => {
-						const value = search.getValue();
-						this.plugin.settings.highlightsFolder =
-							value || "quick reads";
-						await this.plugin.saveSettings();
-					}
+				const saveFolder = async (value: string) => {
+					this.plugin.settings.highlightsFolder =
+						normalizeFolderPath(value) ||
+						DEFAULT_SETTINGS.highlightsFolder;
+					await this.plugin.saveSettings();
+				};
+				// Typing is debounced so a background sync can't fire
+				// mid-keystroke and create a folder from a partial name.
+				const saveTypedFolder = debounce(
+					(value: string) => void saveFolder(value),
+					600,
+					true
 				);
+				new FolderSuggest(this.app, search.inputEl, (path) => {
+					saveTypedFolder.cancel();
+					void saveFolder(path);
+				});
 				search
 					.setPlaceholder("Quick reads")
-					.setValue(this.plugin.settings.highlightsFolder);
+					.setValue(this.plugin.settings.highlightsFolder)
+					.onChange((value) => {
+						saveTypedFolder(value);
+					});
 			});
 
 		new Setting(containerEl)
