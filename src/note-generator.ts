@@ -49,8 +49,20 @@ function articleVariables(articleGroup: ArticleGroup): Record<string, string> {
 	};
 }
 
+// What a highlight looks like in a note: the Markdown the API derived (which
+// keeps the passage's links) when there is one, otherwise the plain text.
+export function highlightBody(highlight: ApiHighlight): string {
+	const markdown = (highlight.markdown ?? "").trim();
+	return markdown || highlight.text.trim();
+}
+
+// Every line is quoted, so a passage that spans paragraphs stays one
+// blockquote instead of spilling its later paragraphs out as body text.
 export function generateHighlightBlock(highlight: ApiHighlight): string {
-	return `> ${highlight.text}`;
+	return highlightBody(highlight)
+		.split("\n")
+		.map((line) => (line.trim() ? `> ${line}` : ">"))
+		.join("\n");
 }
 
 export function generateNoteContent(
@@ -69,16 +81,30 @@ export function generateNoteContent(
 	return renderTemplate(settings.noteTemplate, vars) + "\n";
 }
 
+// Every quoted line in the note, plus every whole blockquote, so a highlight
+// can be recognised whether it was written as one line or several.
 export function extractHighlightTexts(content: string): Set<string> {
 	const texts = new Set<string>();
+	let block: string[] = [];
+	const flush = () => {
+		const joined = block.join("\n").trim();
+		if (joined) {
+			texts.add(joined);
+		}
+		block = [];
+	};
 	for (const line of content.split("\n")) {
 		if (line.startsWith(">")) {
 			const text = line.replace(/^>\s?/, "").trim();
 			if (text) {
 				texts.add(text);
 			}
+			block.push(text);
+		} else {
+			flush();
 		}
 	}
+	flush();
 	return texts;
 }
 
@@ -89,11 +115,18 @@ export function filterDuplicateHighlights(
 	const seen = extractHighlightTexts(existingContent);
 	const result: ApiHighlight[] = [];
 	for (const highlight of highlights) {
+		// A note may hold the passage as plain text (written before links were
+		// kept) or as Markdown, so either form counts as already there.
 		const text = highlight.text.trim();
-		if (!text || seen.has(text)) {
+		const body = highlightBody(highlight)
+			.split("\n")
+			.map((line) => line.trim())
+			.join("\n");
+		if (!text || seen.has(text) || seen.has(body)) {
 			continue;
 		}
 		seen.add(text);
+		seen.add(body);
 		result.push(highlight);
 	}
 	return result;

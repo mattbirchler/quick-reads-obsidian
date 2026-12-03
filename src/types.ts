@@ -50,6 +50,9 @@ export interface ApiHighlight {
 	author: string;
 	url?: string;
 	text: string;
+	// The same passage as Markdown, links included. Null when the server could
+	// not find the passage in the article, and absent from older servers.
+	markdown?: string | null;
 	createdAt: string;
 }
 

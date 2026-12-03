@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+	appendHighlightsToNote,
 	extractHighlightTexts,
+	generateHighlightBlock,
 	filterDuplicateHighlights,
 	removeDuplicateHighlightBlocks,
 } from "../src/note-generator";
@@ -137,5 +139,55 @@ My own note in between.
 		const content = "> Alpha\n\n>  Alpha \n";
 		const result = removeDuplicateHighlightBlocks(content);
 		expect(result.removed).toBe(1);
+	});
+});
+
+describe("highlights with links", () => {
+	const linked: ApiHighlight = {
+		...makeHighlight("1", "The new phone lineup is out."),
+		markdown: "The new [phone lineup](https://example.com/phones) is out.",
+	};
+
+	it("writes the Markdown form when the API provides one", () => {
+		expect(generateHighlightBlock(linked)).toBe(
+			"> The new [phone lineup](https://example.com/phones) is out."
+		);
+	});
+
+	it("falls back to the plain text when markdown is null, empty or absent", () => {
+		expect(generateHighlightBlock(makeHighlight("1", "Plain"))).toBe("> Plain");
+		expect(
+			generateHighlightBlock({ ...makeHighlight("1", "Plain"), markdown: null })
+		).toBe("> Plain");
+		expect(
+			generateHighlightBlock({ ...makeHighlight("1", "Plain"), markdown: "  " })
+		).toBe("> Plain");
+	});
+
+	it("keeps a passage that spans paragraphs inside one blockquote", () => {
+		const block = generateHighlightBlock({
+			...makeHighlight("1", "One.\n\nTwo."),
+			markdown: "One [link](https://example.com/).\n\nTwo.",
+		});
+		expect(block).toBe("> One [link](https://example.com/).\n>\n> Two.");
+	});
+
+	it("does not re-add a highlight already in the note as plain text", () => {
+		const existing = "> The new phone lineup is out.\n";
+		expect(filterDuplicateHighlights(existing, [linked])).toEqual([]);
+	});
+
+	it("does not re-add a highlight already in the note as Markdown", () => {
+		const existing = appendHighlightsToNote("## Highlights\n", [linked]);
+		expect(filterDuplicateHighlights(existing, [linked])).toEqual([]);
+	});
+
+	it("recognises a multi-paragraph highlight it wrote earlier", () => {
+		const multi: ApiHighlight = {
+			...makeHighlight("2", "One.\n\nTwo."),
+			markdown: "One [link](https://example.com/).\n\nTwo.",
+		};
+		const existing = appendHighlightsToNote("## Highlights\n", [multi]);
+		expect(filterDuplicateHighlights(existing, [multi])).toEqual([]);
 	});
 });
