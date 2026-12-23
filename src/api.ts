@@ -1,7 +1,21 @@
-import { requestUrl, RequestUrlResponse } from "obsidian";
+import { requestUrl } from "obsidian";
+import {
+	FetchPage,
+	PageRequest,
+	fetchEveryHighlight,
+	fetchHighlightsUpdatedSince,
+} from "./paging";
 import { ApiHighlight, PaginatedHighlightsResponse } from "./types";
 
 const API_BASE_URL = "https://quickreads.app/api";
+
+/** The API will not serve a cursor this old. Do one full fetch instead. */
+export class CursorTooOldError extends Error {
+	constructor() {
+		super("The sync cursor is too old");
+		this.name = "CursorTooOldError";
+	}
+}
 
 export class QuickReadsApi {
 	private apiKey: string;
@@ -14,41 +28,59 @@ export class QuickReadsApi {
 		this.apiKey = apiKey;
 	}
 
-	async fetchAllHighlights(): Promise<ApiHighlight[]> {
-		const allHighlights: ApiHighlight[] = [];
-		let offset = 0;
-		const limit = 200;
+	/** Every highlight on the account. */
+	fetchAllHighlights(): Promise<ApiHighlight[]> {
+		return fetchEveryHighlight(this.fetchPage);
+	}
 
-		while (true) {
-			const response: RequestUrlResponse = await requestUrl({
-				url: `${API_BASE_URL}/highlights?limit=${limit}&offset=${offset}`,
-				method: "GET",
-				headers: {
-					Authorization: `Bearer ${this.apiKey}`,
-					"Content-Type": "application/json",
-				},
-			});
+	/**
+	 * Highlights created, or given a new note, after `cursor`.
+	 * Throws CursorTooOldError when the API rejects the cursor.
+	 */
+	fetchHighlightsUpdatedSince(cursor: string): Promise<ApiHighlight[]> {
+		return fetchHighlightsUpdatedSince(this.fetchPage, cursor);
+	}
 
-			if (response.status !== 200) {
-				throw new Error(
-					`API request failed with status ${response.status}: ${response.text}`
-				);
-			}
-
-			const data = response.json as PaginatedHighlightsResponse;
-			allHighlights.push(...data.highlights);
-
-			if (allHighlights.length >= data.total) break;
-			offset += limit;
+	private fetchPage: FetchPage = async (request: PageRequest) => {
+		const params = new URLSearchParams({
+			limit: String(request.limit),
+			offset: String(request.offset),
+		});
+		if (request.updatedSince) {
+			params.set("updatedSince", request.updatedSince);
+			params.set("order", "asc");
 		}
 
-		// Offset pagination can return the same record on two pages if data
-		// changes mid-fetch; keep the first occurrence of each id.
-		const seenIds = new Set<string>();
-		return allHighlights.filter((h) => {
-			if (seenIds.has(h.id)) return false;
-			seenIds.add(h.id);
-			return true;
+		const response = await requestUrl({
+			url: `${API_BASE_URL}/highlights?${params.toString()}`,
+			method: "GET",
+			headers: {
+				Authorization: `Bearer ${this.apiKey}`,
+				"Content-Type": "application/json",
+			},
+			// Read error responses ourselves so the error code is not lost.
+			throw: false,
 		});
-	}
+
+		if (response.status === 200) {
+			return response.json as PaginatedHighlightsResponse;
+		}
+
+		let body: { error?: string; code?: string } = {};
+		try {
+			body = (response.json ?? {}) as typeof body;
+		} catch {
+			// Not JSON. Fall through to the generic message.
+		}
+		if (response.status === 400 && body.code === "CURSOR_TOO_OLD") {
+			throw new CursorTooOldError();
+		}
+		if (response.status === 401 || response.status === 403) {
+			throw new Error("Quick Reads did not accept the API key");
+		}
+		throw new Error(
+			`API request failed with status ${response.status}` +
+				(body.error ? `: ${body.error}` : "")
+		);
+	};
 }

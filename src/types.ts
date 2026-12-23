@@ -27,13 +27,23 @@ export const DEFAULT_SETTINGS: QuickReadsSettings = {
 
 export interface PluginData {
 	settings: QuickReadsSettings;
-	syncedHighlightIds: string[];
+	// Where the last sync got to: the newest `updatedAt` it saw. The next
+	// sync only asks for what changed after it. Null means "fetch everything".
+	highlightsCursor: string | null;
+	// Highlights right at the cursor (id to updatedAt), so the small overlap
+	// each sync re-reads is not processed twice.
+	cursorSeen: Record<string, string>;
 	lastSyncTime: string | null;
+	// Versions before 1.2 kept the id of every synced highlight here. It is
+	// used once, to move to the cursor without importing anything again,
+	// and then removed.
+	syncedHighlightIds?: string[];
 }
 
 export const DEFAULT_PLUGIN_DATA: PluginData = {
 	settings: DEFAULT_SETTINGS,
-	syncedHighlightIds: [],
+	highlightsCursor: null,
+	cursorSeen: {},
 	lastSyncTime: null,
 };
 
@@ -54,6 +64,8 @@ export interface ApiHighlight {
 	// not find the passage in the article, and absent from older servers.
 	markdown?: string | null;
 	createdAt: string;
+	// Moves when the highlight's note changes. Absent from older servers.
+	updatedAt?: string;
 }
 
 export interface ArticleGroup {

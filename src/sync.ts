@@ -1,5 +1,5 @@
 import { App, Notice, TFile, TFolder } from "obsidian";
-import { QuickReadsApi } from "./api";
+import { CursorTooOldError, QuickReadsApi } from "./api";
 import {
 	generateFilename,
 	generateNoteContent,
@@ -8,6 +8,11 @@ import {
 	removeDuplicateHighlightBlocks,
 } from "./note-generator";
 import { matchFolderPathIgnoreCase, normalizeFolderPath } from "./paths";
+import {
+	cursorWithOverlap,
+	dropAlreadySeen,
+	nextCursorState,
+} from "./sync-state";
 import {
 	ApiHighlight,
 	ArticleGroup,
@@ -63,58 +68,78 @@ export class SyncService {
 		}
 
 		try {
-			// Fetch all highlights from API
-			const allHighlights = await this.api.fetchAllHighlights();
+			const { highlights: fetched, full } = await this.fetchChanges();
 
-			// Filter out already synced highlights (Set lookup keeps this
-			// fast for large libraries)
-			const syncedIds = new Set(this.pluginData.syncedHighlightIds);
-			const newHighlights = allHighlights.filter(
-				(h) => !syncedIds.has(h.id)
-			);
+			// Moving up from a version that kept a list of synced ids: this
+			// one full fetch is filtered by that list, exactly as before, so
+			// nothing already in the vault is imported again.
+			const legacyIds = new Set(this.pluginData.syncedHighlightIds ?? []);
+			const migrating = full && legacyIds.size > 0;
 
-			if (newHighlights.length === 0) {
-				if (!silent) {
-					new Notice("No new highlights to sync");
-				}
-				this.pluginData.lastSyncTime = new Date().toISOString();
-				await this.savePluginData();
-				return { synced: 0, errors: 0 };
-			}
+			const toProcess = full
+				? fetched.filter((h) => !legacyIds.has(h.id))
+				: dropAlreadySeen(fetched, this.pluginData.cursorSeen);
 
-			// Group highlights by article
-			const articleMap = this.groupHighlightsByArticle(newHighlights);
-
-			// Ensure folder exists, and use whatever casing the vault has
-			const folderPath = await this.ensureFolder(
-				this.settings.highlightsFolder
-			);
-
-			// Process each article
 			let syncedCount = 0;
 			let errorCount = 0;
+			const failedIds = new Set<string>();
 
-			for (const articleGroup of articleMap.values()) {
-				try {
-					await this.processArticle(articleGroup, folderPath);
-					// Mark highlights as synced
-					for (const h of articleGroup.highlights) {
-						this.pluginData.syncedHighlightIds.push(h.id);
+			if (toProcess.length > 0) {
+				const articleMap = this.groupHighlightsByArticle(toProcess);
+
+				// Ensure folder exists, and use whatever casing the vault has
+				const folderPath = await this.ensureFolder(
+					this.settings.highlightsFolder
+				);
+				const notesByArticle = this.findArticleNotes(folderPath);
+
+				for (const articleGroup of articleMap.values()) {
+					try {
+						syncedCount += await this.processArticle(
+							articleGroup,
+							folderPath,
+							notesByArticle.get(articleGroup.articleId) ?? null
+						);
+						if (migrating) {
+							// Keep the old list current until the move to the
+							// cursor is complete, so an interrupted sync
+							// picks up where it stopped.
+							this.pluginData.syncedHighlightIds?.push(
+								...articleGroup.highlights.map((h) => h.id)
+							);
+							await this.savePluginData();
+						}
+					} catch (error) {
+						console.error(
+							`Error processing article ${articleGroup.articleId}:`,
+							error
+						);
+						errorCount++;
+						for (const h of articleGroup.highlights) {
+							failedIds.add(h.id);
+						}
 					}
-					// Persist after each article so an interrupted sync
-					// doesn't re-append these highlights next time
-					await this.savePluginData();
-					syncedCount += articleGroup.highlights.length;
-				} catch (error) {
-					console.error(
-						`Error processing article ${articleGroup.articleId}:`,
-						error
-					);
-					errorCount++;
 				}
 			}
 
-			// Update last sync time and save
+			// Store where this sync got to. While migrating, only once every
+			// article went through: until then the id list stays in charge.
+			if (!(migrating && errorCount > 0)) {
+				const next = nextCursorState(
+					{
+						cursor: this.pluginData.highlightsCursor,
+						seen: this.pluginData.cursorSeen,
+					},
+					fetched,
+					failedIds
+				);
+				this.pluginData.highlightsCursor = next.cursor;
+				this.pluginData.cursorSeen = next.seen;
+				if (errorCount === 0) {
+					delete this.pluginData.syncedHighlightIds;
+				}
+			}
+
 			this.pluginData.lastSyncTime = new Date().toISOString();
 			await this.savePluginData();
 
@@ -123,8 +148,12 @@ export class SyncService {
 				new Notice(
 					`Synced ${syncedCount} highlights with ${errorCount} errors`
 				);
-			} else if (!silent || syncedCount > 0) {
-				new Notice(`Successfully synced ${syncedCount} highlights`);
+			} else if (syncedCount > 0) {
+				new Notice(
+					`Synced ${syncedCount} highlight${syncedCount === 1 ? "" : "s"}`
+				);
+			} else if (!silent) {
+				new Notice("No new highlights to sync");
 			}
 
 			return { synced: syncedCount, errors: errorCount };
@@ -135,6 +164,60 @@ export class SyncService {
 			);
 			return { synced: 0, errors: 1 };
 		}
+	}
+
+	/**
+	 * What changed since the last sync. Without a cursor, or when the API
+	 * says the cursor is too old to trust, that is everything.
+	 */
+	private async fetchChanges(): Promise<{
+		highlights: ApiHighlight[];
+		full: boolean;
+	}> {
+		const cursor = this.pluginData.highlightsCursor;
+		if (cursor) {
+			try {
+				const highlights = await this.api.fetchHighlightsUpdatedSince(
+					cursorWithOverlap(cursor)
+				);
+				return { highlights, full: false };
+			} catch (error) {
+				if (!(error instanceof CursorTooOldError)) {
+					throw error;
+				}
+			}
+		}
+		return { highlights: await this.api.fetchAllHighlights(), full: true };
+	}
+
+	/**
+	 * The note each article already has, found by the article id in its
+	 * properties. A sync only brings the highlights that are new, so the
+	 * date in the filename cannot be worked out again from them; the id is
+	 * what ties a note to its article, wherever the note has been moved.
+	 */
+	private findArticleNotes(folderPath: string): Map<string, TFile> {
+		const notes = new Map<string, TFile>();
+		const prefix = `${folderPath}/`;
+		for (const file of this.app.vault.getMarkdownFiles()) {
+			const frontmatter = this.app.metadataCache.getFileCache(file)
+				?.frontmatter as Record<string, unknown> | undefined;
+			const raw = frontmatter?.quickReadsArticleId;
+			if (typeof raw !== "string" && typeof raw !== "number") {
+				continue;
+			}
+			const articleId = String(raw);
+			const current = notes.get(articleId);
+			// Prefer a note in the highlights folder over a copy elsewhere.
+			if (
+				!current ||
+				(file.path.startsWith(prefix) &&
+					!current.path.startsWith(prefix))
+			) {
+				notes.set(articleId, file);
+			}
+		}
+		return notes;
 	}
 
 	private groupHighlightsByArticle(
@@ -253,14 +336,17 @@ export class SyncService {
 		return this.resolveExistingFolder(normalized) ?? normalized;
 	}
 
+	/** Returns how many highlights were written. */
 	private async processArticle(
 		articleGroup: ArticleGroup,
-		folderPath: string
-	): Promise<void> {
+		folderPath: string,
+		knownNote: TFile | null
+	): Promise<number> {
 		const filename = generateFilename(articleGroup);
 		const filePath = `${folderPath}/${filename}.md`;
 
-		const existingFile = this.app.vault.getAbstractFileByPath(filePath);
+		const existingFile =
+			knownNote ?? this.app.vault.getAbstractFileByPath(filePath);
 
 		if (existingFile instanceof TFile) {
 			// Append to existing note, skipping highlights already present
@@ -276,17 +362,16 @@ export class SyncService {
 				);
 				await this.app.vault.modify(existingFile, updatedContent);
 			}
-		} else {
-			// Create new note, deduping within the batch
-			const dedupedGroup = {
-				...articleGroup,
-				highlights: filterDuplicateHighlights(
-					"",
-					articleGroup.highlights
-				),
-			};
-			const content = generateNoteContent(dedupedGroup, this.settings);
-			await this.app.vault.create(filePath, content);
+			return newHighlights.length;
 		}
+
+		// Create new note, deduping within the batch
+		const dedupedGroup = {
+			...articleGroup,
+			highlights: filterDuplicateHighlights("", articleGroup.highlights),
+		};
+		const content = generateNoteContent(dedupedGroup, this.settings);
+		await this.app.vault.create(filePath, content);
+		return dedupedGroup.highlights.length;
 	}
 }

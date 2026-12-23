@@ -173,7 +173,9 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 					.setButtonText("Reset")
 					.setWarning()
 					.onClick(async () => {
-						this.plugin.pluginData.syncedHighlightIds = [];
+						this.plugin.pluginData.highlightsCursor = null;
+						this.plugin.pluginData.cursorSeen = {};
+						delete this.plugin.pluginData.syncedHighlightIds;
 						this.plugin.pluginData.lastSyncTime = null;
 						await this.plugin.savePluginData();
 						this.display(); // Refresh the settings view
