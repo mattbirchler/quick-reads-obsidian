@@ -16,6 +16,7 @@
 		"esbuild": "0.17.3",
 		"obsidian": "latest",
 		"typescript": "4.7.4",
-		"vitest": "^4.1.9"
+		"vitest": "^4.1.9",
+		"yaml": "^2.9.1"
 	}
 }

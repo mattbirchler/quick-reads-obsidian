@@ -1,3 +1,4 @@
+import { renderNoteTemplate } from "./frontmatter";
 import { ApiHighlight, ArticleGroup, QuickReadsSettings } from "./types";
 
 export function sanitizeFilename(name: string): string {
@@ -78,7 +79,7 @@ export function generateNoteContent(
 		highlights: renderedHighlights,
 	};
 
-	return renderTemplate(settings.noteTemplate, vars) + "\n";
+	return renderNoteTemplate(settings.noteTemplate, vars) + "\n";
 }
 
 // Every quoted line in the note, plus every whole blockquote, so a highlight
