@@ -149,6 +149,24 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 			void this.plugin.saveSettings();
 		});
 
+		const highlightTemplateSetting = new Setting(containerEl)
+			.setName("Highlight template")
+			.setDesc(
+				"How each highlight is written inside {{highlights}}. " +
+					"Supported tags: {{text}} (the passage, as a quote) and " +
+					"{{note}} (your note on it). A line with {{note}} is left " +
+					"out when a highlight has no note. Must include {{text}}."
+			);
+		const highlightTextarea =
+			highlightTemplateSetting.controlEl.createEl("textarea");
+		highlightTextarea.value = this.plugin.settings.highlightTemplate;
+		highlightTextarea.rows = 4;
+		highlightTextarea.cols = 40;
+		highlightTextarea.addEventListener("change", () => {
+			this.plugin.settings.highlightTemplate = highlightTextarea.value;
+			void this.plugin.saveSettings();
+		});
+
 		// Manual sync button
 		new Setting(containerEl)
 			.setName("Sync now")

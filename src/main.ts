@@ -102,6 +102,7 @@ export default class QuickReadsPlugin extends Plugin {
 		this.pluginData = {
 			...DEFAULT_PLUGIN_DATA,
 			cursorSeen: {},
+			highlightNotes: {},
 			...data,
 			settings: {
 				...DEFAULT_SETTINGS,

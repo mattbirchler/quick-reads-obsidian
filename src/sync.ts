@@ -3,8 +3,9 @@ import { CursorTooOldError, QuickReadsApi } from "./api";
 import {
 	generateFilename,
 	generateNoteContent,
-	appendHighlightsToNote,
 	filterDuplicateHighlights,
+	highlightNote,
+	mergeHighlightsIntoNote,
 	removeDuplicateHighlightBlocks,
 } from "./note-generator";
 import { matchFolderPathIgnoreCase, normalizeFolderPath } from "./paths";
@@ -76,11 +77,17 @@ export class SyncService {
 			const legacyIds = new Set(this.pluginData.syncedHighlightIds ?? []);
 			const migrating = full && legacyIds.size > 0;
 
+			// Highlights on the old list are already in the vault and are
+			// never written again. The only thing they can still need is a
+			// note that was added in Quick Reads.
 			const toProcess = full
-				? fetched.filter((h) => !legacyIds.has(h.id))
+				? fetched.filter(
+						(h) => !legacyIds.has(h.id) || highlightNote(h) !== ""
+					)
 				: dropAlreadySeen(fetched, this.pluginData.cursorSeen);
 
 			let syncedCount = 0;
+			let updatedCount = 0;
 			let errorCount = 0;
 			const failedIds = new Set<string>();
 
@@ -95,17 +102,22 @@ export class SyncService {
 
 				for (const articleGroup of articleMap.values()) {
 					try {
-						syncedCount += await this.processArticle(
+						const result = await this.processArticle(
 							articleGroup,
 							folderPath,
-							notesByArticle.get(articleGroup.articleId) ?? null
+							notesByArticle.get(articleGroup.articleId) ?? null,
+							legacyIds
 						);
+						syncedCount += result.added;
+						updatedCount += result.updated;
 						if (migrating) {
 							// Keep the old list current until the move to the
 							// cursor is complete, so an interrupted sync
 							// picks up where it stopped.
 							this.pluginData.syncedHighlightIds?.push(
-								...articleGroup.highlights.map((h) => h.id)
+								...articleGroup.highlights
+									.map((h) => h.id)
+									.filter((id) => !legacyIds.has(id))
 							);
 							await this.savePluginData();
 						}
@@ -144,14 +156,23 @@ export class SyncService {
 			await this.savePluginData();
 
 			// Silent (background) syncs only notify when something happened
+			const plural = (n: number, word: string) =>
+				`${n} ${word}${n === 1 ? "" : "s"}`;
+			const parts: string[] = [];
+			if (syncedCount > 0 || errorCount > 0) {
+				parts.push(`Synced ${plural(syncedCount, "highlight")}`);
+			}
+			if (updatedCount > 0) {
+				parts.push(
+					`${parts.length ? "updated" : "Updated"} ${plural(updatedCount, "note")}`
+				);
+			}
 			if (errorCount > 0) {
 				new Notice(
-					`Synced ${syncedCount} highlights with ${errorCount} errors`
+					`${parts.join(", ")} with ${plural(errorCount, "error")}`
 				);
-			} else if (syncedCount > 0) {
-				new Notice(
-					`Synced ${syncedCount} highlight${syncedCount === 1 ? "" : "s"}`
-				);
+			} else if (parts.length > 0) {
+				new Notice(parts.join(", "));
 			} else if (!silent) {
 				new Notice("No new highlights to sync");
 			}
@@ -336,12 +357,17 @@ export class SyncService {
 		return this.resolveExistingFolder(normalized) ?? normalized;
 	}
 
-	/** Returns how many highlights were written. */
+	/**
+	 * Write one article's highlights to its note. Highlights in `updateOnly`
+	 * are already in the vault: they can get a note update but are never
+	 * added again.
+	 */
 	private async processArticle(
 		articleGroup: ArticleGroup,
 		folderPath: string,
-		knownNote: TFile | null
-	): Promise<number> {
+		knownNote: TFile | null,
+		updateOnly: Set<string>
+	): Promise<{ added: number; updated: number }> {
 		const filename = generateFilename(articleGroup);
 		const filePath = `${folderPath}/${filename}.md`;
 
@@ -349,29 +375,56 @@ export class SyncService {
 			knownNote ?? this.app.vault.getAbstractFileByPath(filePath);
 
 		if (existingFile instanceof TFile) {
-			// Append to existing note, skipping highlights already present
 			const existingContent = await this.app.vault.read(existingFile);
-			const newHighlights = filterDuplicateHighlights(
+			const merged = mergeHighlightsIntoNote(
 				existingContent,
-				articleGroup.highlights
+				articleGroup.highlights,
+				{
+					highlightTemplate: this.settings.highlightTemplate,
+					knownNotes: this.pluginData.highlightNotes,
+					updateOnly,
+				}
 			);
-			if (newHighlights.length > 0) {
-				const updatedContent = appendHighlightsToNote(
-					existingContent,
-					newHighlights
-				);
-				await this.app.vault.modify(existingFile, updatedContent);
+			if (merged.content !== existingContent) {
+				await this.app.vault.modify(existingFile, merged.content);
 			}
-			return newHighlights.length;
+			this.rememberNotes(merged.notes);
+			return {
+				added: merged.added.length,
+				updated: merged.updated.length,
+			};
 		}
 
 		// Create new note, deduping within the batch
-		const dedupedGroup = {
-			...articleGroup,
-			highlights: filterDuplicateHighlights("", articleGroup.highlights),
-		};
-		const content = generateNoteContent(dedupedGroup, this.settings);
+		const highlights = filterDuplicateHighlights(
+			"",
+			articleGroup.highlights.filter((h) => !updateOnly.has(h.id))
+		);
+		if (highlights.length === 0) {
+			return { added: 0, updated: 0 };
+		}
+		const content = generateNoteContent(
+			{ ...articleGroup, highlights },
+			this.settings
+		);
 		await this.app.vault.create(filePath, content);
-		return dedupedGroup.highlights.length;
+		this.rememberNotes(
+			Object.fromEntries(
+				highlights.map((h) => [h.id, highlightNote(h) || null])
+			)
+		);
+		return { added: highlights.length, updated: 0 };
+	}
+
+	// Keep track of the note written under each highlight, so a later edit
+	// can tell the plugin's text from the user's.
+	private rememberNotes(notes: Record<string, string | null>) {
+		for (const [id, note] of Object.entries(notes)) {
+			if (note) {
+				this.pluginData.highlightNotes[id] = note;
+			} else {
+				delete this.pluginData.highlightNotes[id];
+			}
+		}
 	}
 }
