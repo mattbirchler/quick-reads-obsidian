@@ -1,3 +1,5 @@
+import { DEFAULT_DAILY_HEADING, PendingDailyEntry } from "./daily-note-format";
+
 export interface QuickReadsSettings {
 	apiKey: string;
 	highlightsFolder: string;
@@ -6,6 +8,11 @@ export interface QuickReadsSettings {
 	noteTemplate: string;
 	// How one highlight is written inside {{highlights}}.
 	highlightTemplate: string;
+	// Add each new highlight to the daily note for the day it was made.
+	dailyNoteEnabled: boolean;
+	dailyNoteHeading: string;
+	// Create that daily note when it does not exist yet.
+	dailyNoteCreate: boolean;
 }
 
 export const DEFAULT_NOTE_TEMPLATE = `---
@@ -32,6 +39,9 @@ export const DEFAULT_SETTINGS: QuickReadsSettings = {
 	autoSyncInterval: 0,
 	noteTemplate: DEFAULT_NOTE_TEMPLATE,
 	highlightTemplate: DEFAULT_HIGHLIGHT_TEMPLATE,
+	dailyNoteEnabled: false,
+	dailyNoteHeading: DEFAULT_DAILY_HEADING,
+	dailyNoteCreate: false,
 };
 
 export interface PluginData {
@@ -48,6 +58,8 @@ export interface PluginData {
 	// is how the old one is recognized in the vault, so it is only replaced
 	// if it is still exactly what the plugin wrote.
 	highlightNotes: Record<string, string>;
+	// Highlights still to be added to a daily note that does not exist yet.
+	pendingDailyEntries: PendingDailyEntry[];
 	// Versions before 1.2 kept the id of every synced highlight here. It is
 	// used once, to move to the cursor without importing anything again,
 	// and then removed.
@@ -60,6 +72,7 @@ export const DEFAULT_PLUGIN_DATA: PluginData = {
 	cursorSeen: {},
 	lastSyncTime: null,
 	highlightNotes: {},
+	pendingDailyEntries: [],
 };
 
 export interface PaginatedHighlightsResponse {

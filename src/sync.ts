@@ -1,6 +1,12 @@
 import { App, Notice, TFile, TFolder } from "obsidian";
 import { CursorTooOldError, QuickReadsApi } from "./api";
 import {
+	PendingDailyEntry,
+	dropExpiredEntries,
+	queueDailyEntries,
+} from "./daily-note-format";
+import { getDailyNoteConfig, isToday, writeDailyEntries } from "./daily-notes";
+import {
 	generateFilename,
 	generateNoteContent,
 	filterDuplicateHighlights,
@@ -108,8 +114,18 @@ export class SyncService {
 							notesByArticle.get(articleGroup.articleId) ?? null,
 							legacyIds
 						);
-						syncedCount += result.added;
+						syncedCount += result.added.length;
 						updatedCount += result.updated;
+						// A first full fetch brings the whole library. Only
+						// today's highlights go to a daily note then, so it
+						// does not fill a month of daily notes at once.
+						const backfill = full && !migrating;
+						this.queueForDailyNote(
+							result.added.filter(
+								(h) => !backfill || isToday(h.createdAt)
+							),
+							result.path
+						);
 						if (migrating) {
 							// Keep the old list current until the move to the
 							// cursor is complete, so an interrupted sync
@@ -153,7 +169,11 @@ export class SyncService {
 			}
 
 			this.pluginData.lastSyncTime = new Date().toISOString();
+			// Saved before the daily notes are written, so highlights queued
+			// for them are not lost if Obsidian closes now.
 			await this.savePluginData();
+
+			await this.updateDailyNotes(silent);
 
 			// Silent (background) syncs only notify when something happened
 			const plural = (n: number, word: string) =>
@@ -184,6 +204,60 @@ export class SyncService {
 				`Sync failed: ${error instanceof Error ? error.message : "Unknown error"}`
 			);
 			return { synced: 0, errors: 1 };
+		}
+	}
+
+	private queueForDailyNote(highlights: ApiHighlight[], notePath: string) {
+		if (!this.settings.dailyNoteEnabled || highlights.length === 0) {
+			return;
+		}
+		this.pluginData.pendingDailyEntries = queueDailyEntries(
+			this.pluginData.pendingDailyEntries,
+			highlights.map(
+				(h): PendingDailyEntry => ({
+					id: h.id,
+					createdAt: h.createdAt,
+					text: h.text,
+					articleId: h.articleId,
+					articleTitle: h.articleTitle,
+					notePath,
+				})
+			)
+		);
+	}
+
+	/**
+	 * Add queued highlights to their daily notes. Runs on every sync, so
+	 * highlights that were waiting for a daily note go in once it exists.
+	 */
+	private async updateDailyNotes(silent: boolean): Promise<void> {
+		const before = this.pluginData.pendingDailyEntries;
+		if (!this.settings.dailyNoteEnabled) {
+			if (before.length > 0) {
+				this.pluginData.pendingDailyEntries = [];
+				await this.savePluginData();
+			}
+			return;
+		}
+
+		let pending = dropExpiredEntries(before, Date.now());
+		if (pending.length > 0) {
+			const config = getDailyNoteConfig(this.app);
+			if (config) {
+				pending = await writeDailyEntries(this.app, config, pending, {
+					heading: this.settings.dailyNoteHeading,
+					createIfMissing: this.settings.dailyNoteCreate,
+				});
+			} else if (!silent) {
+				new Notice(
+					"Turn on Daily notes to add highlights to your daily note"
+				);
+			}
+		}
+
+		if (pending.length !== before.length) {
+			this.pluginData.pendingDailyEntries = pending;
+			await this.savePluginData();
 		}
 	}
 
@@ -367,7 +441,7 @@ export class SyncService {
 		folderPath: string,
 		knownNote: TFile | null,
 		updateOnly: Set<string>
-	): Promise<{ added: number; updated: number }> {
+	): Promise<{ added: ApiHighlight[]; updated: number; path: string }> {
 		const filename = generateFilename(articleGroup);
 		const filePath = `${folderPath}/${filename}.md`;
 
@@ -390,8 +464,9 @@ export class SyncService {
 			}
 			this.rememberNotes(merged.notes);
 			return {
-				added: merged.added.length,
+				added: merged.added,
 				updated: merged.updated.length,
+				path: existingFile.path,
 			};
 		}
 
@@ -401,7 +476,7 @@ export class SyncService {
 			articleGroup.highlights.filter((h) => !updateOnly.has(h.id))
 		);
 		if (highlights.length === 0) {
-			return { added: 0, updated: 0 };
+			return { added: [], updated: 0, path: filePath };
 		}
 		const content = generateNoteContent(
 			{ ...articleGroup, highlights },
@@ -413,7 +488,7 @@ export class SyncService {
 				highlights.map((h) => [h.id, highlightNote(h) || null])
 			)
 		);
-		return { added: highlights.length, updated: 0 };
+		return { added: highlights, updated: 0, path: filePath };
 	}
 
 	// Keep track of the note written under each highlight, so a later edit

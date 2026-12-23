@@ -8,6 +8,7 @@ import {
 } from "obsidian";
 import QuickReadsPlugin from "./main";
 import { normalizeFolderPath } from "./paths";
+import { DEFAULT_DAILY_HEADING } from "./daily-note-format";
 import { DEFAULT_SETTINGS } from "./types";
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
@@ -166,6 +167,59 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 			this.plugin.settings.highlightTemplate = highlightTextarea.value;
 			void this.plugin.saveSettings();
 		});
+
+		new Setting(containerEl).setName("Daily note").setHeading();
+
+		new Setting(containerEl)
+			.setName("Add highlights to daily note")
+			.setDesc(
+				"Each sync adds your new highlights to the daily note for the " +
+					"day you made them, with a link to the article note. Uses " +
+					"the folder and date format from your Daily notes or " +
+					"Periodic Notes settings."
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.dailyNoteEnabled)
+					.onChange(async (value) => {
+						this.plugin.settings.dailyNoteEnabled = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Daily note heading")
+			.setDesc(
+				"Highlights go under this heading. It is added to the note " +
+					"if it is not there yet."
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULT_DAILY_HEADING)
+					.setValue(this.plugin.settings.dailyNoteHeading)
+					.onChange(async (value) => {
+						this.plugin.settings.dailyNoteHeading =
+							value.trim() || DEFAULT_DAILY_HEADING;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Create daily note if missing")
+			.setDesc(
+				"When this is off, highlights wait and are added on the " +
+					"next sync after the daily note exists."
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.dailyNoteCreate)
+					.onChange(async (value) => {
+						this.plugin.settings.dailyNoteCreate = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl).setName("Actions").setHeading();
 
 		// Manual sync button
 		new Setting(containerEl)

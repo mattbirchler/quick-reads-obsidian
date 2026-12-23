@@ -103,6 +103,7 @@ export default class QuickReadsPlugin extends Plugin {
 			...DEFAULT_PLUGIN_DATA,
 			cursorSeen: {},
 			highlightNotes: {},
+			pendingDailyEntries: [],
 			...data,
 			settings: {
 				...DEFAULT_SETTINGS,
