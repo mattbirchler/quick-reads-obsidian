@@ -61,7 +61,14 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("API key")
 			.setDesc(
-				"Your quick reads API key. Get it from quickreads.app/settings"
+				createFragment((fragment) => {
+					fragment.appendText("Your Quick Reads API key. Get it from ");
+					fragment.createEl("a", {
+						text: "quickreads.app/app/settings/developer",
+						href: "https://quickreads.app/app/settings/developer",
+					});
+					fragment.appendText(".");
+				})
 			)
 			.addText((text) =>
 				text
@@ -95,7 +102,7 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 					void saveFolder(path);
 				});
 				search
-					.setPlaceholder("Quick reads")
+					.setPlaceholder("Quick Reads")
 					.setValue(this.plugin.settings.highlightsFolder)
 					.onChange((value) => {
 						saveTypedFolder(value);
@@ -224,7 +231,7 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 		// Manual sync button
 		new Setting(containerEl)
 			.setName("Sync now")
-			.setDesc("Manually sync highlights from quick reads")
+			.setDesc("Manually sync highlights from Quick Reads")
 			.addButton((button) =>
 				button.setButtonText("Sync").onClick(async () => {
 					await this.plugin.syncHighlights();

@@ -64,14 +64,14 @@ export class SyncService {
 		if (!this.settings.apiKey) {
 			if (!silent) {
 				new Notice(
-					"Please configure your quick reads API key in settings"
+					"Add your Quick Reads API key in settings"
 				);
 			}
 			return { synced: 0, errors: 0 };
 		}
 
 		if (!silent) {
-			new Notice("Syncing highlights from quick reads...");
+			new Notice("Syncing highlights from Quick Reads...");
 		}
 
 		try {

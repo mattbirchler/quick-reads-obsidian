@@ -34,7 +34,7 @@ export const DEFAULT_HIGHLIGHT_TEMPLATE = `{{text}}
 
 export const DEFAULT_SETTINGS: QuickReadsSettings = {
 	apiKey: "",
-	highlightsFolder: "quick reads",
+	highlightsFolder: "Quick Reads",
 	syncOnStartup: false,
 	autoSyncInterval: 0,
 	noteTemplate: DEFAULT_NOTE_TEMPLATE,

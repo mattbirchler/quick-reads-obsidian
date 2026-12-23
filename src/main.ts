@@ -47,14 +47,14 @@ export default class QuickReadsPlugin extends Plugin {
 		);
 
 		// Add ribbon icon
-		this.addRibbonIcon("book-open", "Sync quick reads highlights", () => {
+		this.addRibbonIcon("book-open", "Sync Quick Reads highlights", () => {
 			void this.syncHighlights();
 		});
 
 		// Add command
 		this.addCommand({
 			id: "sync-highlights",
-			name: "Sync highlights from quick reads",
+			name: "Sync highlights from Quick Reads",
 			callback: () => {
 				void this.syncHighlights();
 			},

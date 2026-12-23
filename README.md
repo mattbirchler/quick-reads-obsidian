@@ -13,7 +13,7 @@ Sync your Quick Reads highlights into Obsidian notes.
 ## Requirements
 
 - Obsidian `1.6.6` or newer
-- A Quick Reads API key from `https://quickreads.app/settings`
+- A Quick Reads API key from `https://quickreads.app/app/settings/developer`
 
 ## Setup
 
