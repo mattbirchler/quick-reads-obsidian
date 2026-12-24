@@ -56,16 +56,30 @@ export class SyncService {
 		this.pluginData = pluginData;
 	}
 
+	// One sync at a time: two running together would both read a note
+	// before either had written to it.
+	private syncing = false;
+
 	async sync(
 		options: { silent?: boolean } = {}
 	): Promise<{ synced: number; errors: number }> {
-		const silent = options.silent ?? false;
+		if (this.syncing) {
+			return { synced: 0, errors: 0 };
+		}
+		this.syncing = true;
+		try {
+			return await this.runSync(options.silent ?? false);
+		} finally {
+			this.syncing = false;
+		}
+	}
 
+	private async runSync(
+		silent: boolean
+	): Promise<{ synced: number; errors: number }> {
 		if (!this.settings.apiKey) {
 			if (!silent) {
-				new Notice(
-					"Add your Quick Reads API key in settings"
-				);
+				new Notice("Add your Quick Reads API key in settings");
 			}
 			return { synced: 0, errors: 0 };
 		}
