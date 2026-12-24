@@ -8,6 +8,7 @@ import {
 } from "obsidian";
 import QuickReadsPlugin from "./main";
 import { normalizeFolderPath } from "./paths";
+import { DEFAULT_DAILY_HEADING } from "./daily-note-format";
 import { DEFAULT_SETTINGS } from "./types";
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
@@ -60,7 +61,14 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("API key")
 			.setDesc(
-				"Your quick reads API key. Get it from quickreads.app/settings"
+				createFragment((fragment) => {
+					fragment.appendText("Your Quick Reads API key. Get it from ");
+					fragment.createEl("a", {
+						text: "quickreads.app/app/settings/developer",
+						href: "https://quickreads.app/app/settings/developer",
+					});
+					fragment.appendText(".");
+				})
 			)
 			.addText((text) =>
 				text
@@ -94,7 +102,7 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 					void saveFolder(path);
 				});
 				search
-					.setPlaceholder("Quick reads")
+					.setPlaceholder("Quick Reads")
 					.setValue(this.plugin.settings.highlightsFolder)
 					.onChange((value) => {
 						saveTypedFolder(value);
@@ -149,10 +157,81 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 			void this.plugin.saveSettings();
 		});
 
+		const highlightTemplateSetting = new Setting(containerEl)
+			.setName("Highlight template")
+			.setDesc(
+				"How each highlight is written inside {{highlights}}. " +
+					"Supported tags: {{text}} (the passage, as a quote) and " +
+					"{{note}} (your note on it). A line with {{note}} is left " +
+					"out when a highlight has no note. Must include {{text}}."
+			);
+		const highlightTextarea =
+			highlightTemplateSetting.controlEl.createEl("textarea");
+		highlightTextarea.value = this.plugin.settings.highlightTemplate;
+		highlightTextarea.rows = 4;
+		highlightTextarea.cols = 40;
+		highlightTextarea.addEventListener("change", () => {
+			this.plugin.settings.highlightTemplate = highlightTextarea.value;
+			void this.plugin.saveSettings();
+		});
+
+		new Setting(containerEl).setName("Daily note").setHeading();
+
+		new Setting(containerEl)
+			.setName("Add highlights to daily note")
+			.setDesc(
+				"Each sync adds your new highlights to the daily note for the " +
+					"day you made them, with a link to the article note. Uses " +
+					"the folder and date format from your Daily notes or " +
+					"Periodic Notes settings."
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.dailyNoteEnabled)
+					.onChange(async (value) => {
+						this.plugin.settings.dailyNoteEnabled = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Daily note heading")
+			.setDesc(
+				"Highlights go under this heading. It is added to the note " +
+					"if it is not there yet."
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULT_DAILY_HEADING)
+					.setValue(this.plugin.settings.dailyNoteHeading)
+					.onChange(async (value) => {
+						this.plugin.settings.dailyNoteHeading =
+							value.trim() || DEFAULT_DAILY_HEADING;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Create daily note if missing")
+			.setDesc(
+				"When this is off, highlights wait and are added on the " +
+					"next sync after the daily note exists."
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.dailyNoteCreate)
+					.onChange(async (value) => {
+						this.plugin.settings.dailyNoteCreate = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl).setName("Actions").setHeading();
+
 		// Manual sync button
 		new Setting(containerEl)
 			.setName("Sync now")
-			.setDesc("Manually sync highlights from quick reads")
+			.setDesc("Manually sync highlights from Quick Reads")
 			.addButton((button) =>
 				button.setButtonText("Sync").onClick(async () => {
 					await this.plugin.syncHighlights();
@@ -173,7 +252,9 @@ export class QuickReadsSettingTab extends PluginSettingTab {
 					.setButtonText("Reset")
 					.setWarning()
 					.onClick(async () => {
-						this.plugin.pluginData.syncedHighlightIds = [];
+						this.plugin.pluginData.highlightsCursor = null;
+						this.plugin.pluginData.cursorSeen = {};
+						delete this.plugin.pluginData.syncedHighlightIds;
 						this.plugin.pluginData.lastSyncTime = null;
 						await this.plugin.savePluginData();
 						this.display(); // Refresh the settings view

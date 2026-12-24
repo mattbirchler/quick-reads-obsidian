@@ -47,14 +47,14 @@ export default class QuickReadsPlugin extends Plugin {
 		);
 
 		// Add ribbon icon
-		this.addRibbonIcon("book-open", "Sync quick reads highlights", () => {
+		this.addRibbonIcon("book-open", "Sync Quick Reads highlights", () => {
 			void this.syncHighlights();
 		});
 
 		// Add command
 		this.addCommand({
 			id: "sync-highlights",
-			name: "Sync highlights from quick reads",
+			name: "Sync highlights from Quick Reads",
 			callback: () => {
 				void this.syncHighlights();
 			},
@@ -97,17 +97,20 @@ export default class QuickReadsPlugin extends Plugin {
 
 	async loadSettings() {
 		const data = (await this.loadData()) as Partial<PluginData> | null;
-		if (data) {
-			this.pluginData = {
-				...DEFAULT_PLUGIN_DATA,
-				...data,
-				settings: {
-					...DEFAULT_SETTINGS,
-					...data.settings,
-				},
-			};
-			this.settings = this.pluginData.settings;
-		}
+		// Always a fresh object: the defaults are shared and must not be
+		// written to.
+		this.pluginData = {
+			...DEFAULT_PLUGIN_DATA,
+			cursorSeen: {},
+			highlightNotes: {},
+			pendingDailyEntries: [],
+			...data,
+			settings: {
+				...DEFAULT_SETTINGS,
+				...data?.settings,
+			},
+		};
+		this.settings = this.pluginData.settings;
 	}
 
 	async saveSettings() {
